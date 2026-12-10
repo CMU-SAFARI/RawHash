@@ -148,14 +148,14 @@ static void *worker_pipeline(void *shared, int step, void *in)
 					float* s_values = p->ri->F[r_id];
 
 					ri_seq_to_sig(t->seq, t->l_seq, p->ri->pore, p->ri->k, 0, &s_len, s_values);
-					ri_sketch(0, s_values, t->rid, 0, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
+					if (s_len > 0) ri_sketch(0, s_values, t->rid, 0, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
 					p->ri->f_l_sig[r_id] = s_len;
 
 					// if(!(p->ri->flag&RI_I_REV_QUERY)){
 						p->ri->R[r_id] = (float*)ri_kcalloc(p->ri->km, t->l_seq, sizeof(float));
 						s_values = p->ri->R[r_id];
 						ri_seq_to_sig(t->seq, t->l_seq, p->ri->pore, p->ri->k, 1, &s_len, s_values);
-						ri_sketch(0, s_values, t->rid, 1, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
+						if (s_len > 0) ri_sketch(0, s_values, t->rid, 1, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
 						p->ri->r_l_sig[r_id] = s_len;
 					// }
 				}
@@ -169,11 +169,11 @@ static void *worker_pipeline(void *shared, int step, void *in)
 					float* s_values = (float*)calloc(t->l_seq, sizeof(float));
 
 					ri_seq_to_sig(t->seq, t->l_seq, p->ri->pore, p->ri->k, 0, &s_len, s_values);
-					ri_sketch(0, s_values, t->rid, 0, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
+					if (s_len > 0) ri_sketch(0, s_values, t->rid, 0, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
 
 					// if(!(p->ri->flag&RI_I_REV_QUERY)){
 						ri_seq_to_sig(t->seq, t->l_seq, p->ri->pore, p->ri->k, 1, &s_len, s_values);
-						ri_sketch(0, s_values, t->rid, 1, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
+						if (s_len > 0) ri_sketch(0, s_values, t->rid, 1, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, 0);
 					// }
 
 					free(s_values);
@@ -231,6 +231,7 @@ ri_sig_t** ri_sig_read(pipeline_t *pl,
 
 	ri_sig_t** a = 0;
 	if(rsigv.n) a = rsigv.a;
+	else rh_kv_destroy(rsigv);
 	*n_ = rsigv.n;
 
 	return a;
@@ -275,7 +276,8 @@ static void *worker_sig_pipeline(void *shared, int step, void *in)
         step_t *s = (step_t*)in;
 		for (i = 0; i < s->n_seq; ++i) {
 			ri_sig_t* t = s->sig[i];
-			if (t->l_sig > 0){
+			if (!t) continue;
+			if (t->l_sig > 0 && t->sig){
 				uint32_t s_len = 0;
 				double s_sum = 0, s_std = 0;
 				uint32_t n_events_sum = 0;
@@ -287,11 +289,12 @@ static void *worker_sig_pipeline(void *shared, int step, void *in)
 				
 				short out = (p->ri->flag&RI_I_OUT_QUANTIZE)?1:0;
 				if(out) fprintf(stdout, "%s\n", t->name);
-				ri_sketch(0, s_values, t->rid, 0, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, out);
+				if (s_len > 0 && s_values)
+					ri_sketch(0, s_values, t->rid, 0, s_len, p->ri->diff, p->ri->w, p->ri->e, p->ri->n, p->ri->q, p->ri->k, p->ri->fine_min, p->ri->fine_max, p->ri->fine_range, &s->a, out);
 
 				if(s_values)free(s_values);
 			}
-			free(t->sig); free(t->name); 
+			free(t->sig); free(t->name); free(t);
 		}
 		free(s->sig); s->sig = 0;
 		
@@ -556,13 +559,7 @@ void ri_idx_dump(FILE* idx_file, const ri_idx_t* ri){
 	fwrite(&ri->fine_range, sizeof(float), 1, idx_file);
 	fwrite(ri->pore, sizeof(ri_pore_t), 1, idx_file);
 	fwrite(ri->pore->pore_vals, sizeof(float), ri->pore->n_pore_vals, idx_file);
-	ri_kfree(ri->km, ri->pore->pore_vals); 
-	ri->pore->pore_vals = 0;
 	fwrite(ri->pore->pore_inds, sizeof(ri_porei_t), ri->pore->n_pore_vals, idx_file);
-	ri_kfree(ri->km, ri->pore->pore_inds); 
-	ri->pore->pore_inds = 0;
-	ri_kfree(ri->km, ri->pore);
-	// ri->pore = 0;
 
 	for (i = 0; i < ri->n_seq; ++i) {
 		if(ri->flag & RI_I_SIG_TARGET){
@@ -590,22 +587,9 @@ void ri_idx_dump(FILE* idx_file, const ri_idx_t* ri){
 		if(ri->flag & RI_I_STORE_SIG){
 			fwrite(&(ri->f_l_sig[i]), 4, 1, idx_file);
 			fwrite(ri->F[i], 4, ri->f_l_sig[i], idx_file);
-			ri_kfree(ri->km, ri->F[i]);
-			// if(!(ri->flag&RI_I_REV_QUERY)){
-				fwrite(&(ri->r_l_sig[i]), 4, 1, idx_file);
-				fwrite(ri->R[i], 4, ri->r_l_sig[i], idx_file);
-				ri_kfree(ri->km, ri->R[i]);
-			// }
+			fwrite(&(ri->r_l_sig[i]), 4, 1, idx_file);
+			fwrite(ri->R[i], 4, ri->r_l_sig[i], idx_file);
 		}
-	}
-
-	if(ri->flag & RI_I_STORE_SIG){
-		ri_kfree(ri->km, ri->F);
-		ri_kfree(ri->km, ri->f_l_sig);
-		// if(!(ri->flag&RI_I_REV_QUERY)){
-			ri_kfree(ri->km, ri->R);
-			ri_kfree(ri->km, ri->r_l_sig);
-		// }
 	}
 
 	for (i = 0; i < 1U<<ri->b; ++i) {
@@ -807,11 +791,14 @@ ri_idx_reader_t* ri_idx_reader_open(const char *fn, const ri_idxopt_t *ipt, cons
 void ri_idx_reader_close(ri_idx_reader_t* r){
 
 	if (r->is_idx) fclose(r->fp.idx);
-	else if(r->opt.flag & RI_I_SIG_TARGET && r->sfp) {
+	else if(r->opt.flag & RI_I_SIG_TARGET) {
 		if (r->sfp) ri_sig_close(r->sfp);
-		if (r->sf) free(r->sf);
-	} 
-	else if(r->fp.seq) mm_bseq_close(r->fp.seq);
+		if (r->sf) {
+			for (int i = 0; i < r->n_f; ++i)
+				if (r->sf[i]) free(r->sf[i]);
+			free(r->sf);
+		}
+	}
 	else if(r->fp.seq) mm_bseq_close(r->fp.seq);
 	if (r->fp_out) fclose(r->fp_out);
 	free(r);
@@ -1024,6 +1011,7 @@ int32_t ri_idx_cal_max_occ(const ri_idx_t *ri, float f)
 	if (f <= 0.) return INT32_MAX;
 	for (i = 0; i < 1<<ri->b; ++i)
 		if (ri->B[i].h) n += kh_size((idxhash_t*)ri->B[i].h);
+	if (n == 0) return INT32_MAX;
 	a = (uint32_t*)malloc(n * 4);
 	for (i = n = 0; i < 1<<ri->b; ++i) {
 		idxhash_t *h = (idxhash_t*)ri->B[i].h;

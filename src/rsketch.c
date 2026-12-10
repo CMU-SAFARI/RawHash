@@ -168,7 +168,7 @@ void ri_sketch_reg(void *km,
 	uint32_t f_tmpQuantSignal = 0;
 	uint64_t quantVal = 0;
 
-	if(!out)rh_kv_resize(mm128_t, km, *p, p->n + len-span-1);
+	if(!out && len > span + 1) rh_kv_resize(mm128_t, km, *p, p->n + len - span - 1);
 
 	mm128_t sigBuf[e];
 	memset(sigBuf, 0, e*sizeof(mm128_t));
@@ -230,7 +230,7 @@ void ri_sketch_reg_rev(void *km,
 	uint32_t f_tmpQuantSignal = 0, r_tmpQuantSignal = 0;
 	uint64_t quantVal = 0;
 
-	if(!out)rh_kv_resize(mm128_t, km, *p, p->n + len-span-1);
+	if(!out && len > span + 1) rh_kv_resize(mm128_t, km, *p, p->n + len - span - 1);
 
 	mm128_t sigBuf[e];
 	memset(sigBuf, 0, e*sizeof(mm128_t));

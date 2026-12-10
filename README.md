@@ -1,3 +1,13 @@
+<!-- Repository continuity notice -->
+> [!IMPORTANT]
+> **Active Development Moved to STORMgroup/RawHash2 (v2.2+)**
+>
+> Active development, newer releases (**v2.2+**), CMake builds, pre-built Linux/macOS binaries, and ongoing R10.4.1 / live-mapping improvements now live at [**STORMgroup/RawHash2**](https://github.com/STORMgroup/RawHash2):
+>
+> [![STORMgroup/RawHash2 Stars](https://img.shields.io/github/stars/STORMgroup/RawHash2?style=social)](https://github.com/STORMgroup/RawHash2) [![STORMgroup/RawHash2 Forks](https://img.shields.io/github/forks/STORMgroup/RawHash2?style=social)](https://github.com/STORMgroup/RawHash2/network/members) [![Latest Release](https://img.shields.io/github/v/release/STORMgroup/RawHash2?label=latest%20release&color=blue)](https://github.com/STORMgroup/RawHash2/releases)
+>
+> This repository (**CMU-SAFARI/RawHash**) is preserved for reproducibility of the **RawHash (v1.0)**, **RawHash2 (v2.0 – v2.1)**, and **Rawsamble** publications, with maintenance bug fixes only.
+
 <p align="center" width="100%">
     <img width="65%" src="./gitfigures/rawhash-preview.png">
 </p>
@@ -8,9 +18,9 @@
 
 # RawHash and Rawsamble Overview
 
-RawHash (and RawHash2) is a hash-based mechanism to map raw nanopore signals to a reference genome in real-time. To achieve this, it 1) generates an index from the reference genome and 2) efficiently and accurately maps the raw signals to the reference genome such that it can match the throughput of nanopore sequencing even when analyzing large genomes (e.g., human genome.
+RawHash (and RawHash2) is a hash-based mechanism to map raw nanopore signals to a reference genome in real-time. To achieve this, it 1) generates an index from the reference genome and 2) efficiently and accurately maps the raw signals to the reference genome such that it can match the throughput of nanopore sequencing even when analyzing large genomes (e.g., human genome).
 
-Rawsamble is a mechanism that finds overlaps betweel raw signals without a reference genome (all-vs-all overlapping). The overlap information is generated in a PAF output and can be used by assemblers such as `miniasm` to construct *de novo* assemblies.
+Rawsamble is a mechanism that finds overlaps between raw signals without a reference genome (all-vs-all overlapping). The overlap information is generated in a PAF output and can be used by assemblers such as `miniasm` to construct *de novo* assemblies.
 
 Below figure shows the overview of the steps that RawHash takes to find matching regions between a reference genome and a raw nanopore signal.
 
@@ -46,11 +56,13 @@ RawHash performs real-time mapping of nanopore raw signals. When the prefix of r
 git clone --recursive https://github.com/CMU-SAFARI/RawHash.git rawhash2
 ```
 
-* Compile (Make sure you have a C++ compiler and GNU make):
+* Compile (Make sure you have a C++11-compatible compiler, GNU make, `zlib`, and `curl` or `wget`):
 
 ```bash
 cd rawhash2 && make
 ```
+
+If you do not need FAST5 support (for example on macOS or modern Linux systems where you only use POD5/SLOW5), you can skip building HDF5 with `make NOHDF5=1`.
 
 If the compilation is successful, the path to the binary will be `bin/rawhash2`.
 
@@ -165,15 +177,17 @@ The output will be saved to `mapping.paf` in a modified PAF format used by [Unca
 
 Our new overlapping mechanism, Rawsamble, is now integrated in RawHash. To create overlaps, you can construct the index from signals and perform overlapping using this index as follows:
 
-```
-rawhash2 -x ava -p ../../rawhash2/extern/kmer_models/legacy/legacy_r9.4_180mv_450bps_6mer/template_median68pA.model -d ava.ind -t32 test/data/d3_yeast_r94/fast5_files/
+```bash
+rawhash2 -x ava -p extern/kmer_models/legacy/legacy_r9.4_180mv_450bps_6mer/template_median68pA.model -d ava.ind -t32 test/data/d3_yeast_r94/fast5_files/
 ```
 
 Then perform overlapping using this index:
 
-```
+```bash
 rawhash2 -x ava -t32 ava.ind test/data/d3_yeast_r94/fast5_files/ > ava.paf
 ```
+
+Note that in Rawsamble (all-vs-all signal overlapping) mode, the query/target start, end, and length columns in the PAF output are reported in **segmented event indices** rather than raw sample indices.
 
 We provide the following presets for Rawsamble to enable the overlapping mode (shown in the help message):
 
@@ -205,9 +219,7 @@ Please follow the instructions in the [README](test/README.md) file in [test](./
 
 # Upcoming Features
 
-* Direct integration with MinKNOW.
-* Ability to specify even/odd channels to eject the reads only from these specified channels.
-* Please create issues if you want to see more features that can make RawHash2 easily integratable with nanopore sequencers for any use case.
+Active development, new features (including live MinKNOW integration, CMake builds, and R10.4.1 improvements), and new releases (**v2.2+**) have moved to [**STORMgroup/RawHash2**](https://github.com/STORMgroup/RawHash2). Please open new feature requests and issues there.
 
 # Citing RawHash, RawHash2, Rawsamble, and RawAlign
 
@@ -246,14 +258,14 @@ If you use RawHash (or RawHash2) in your work, please consider citing the follow
 If you use Rawsamble (i.e., all-vs-all overlapping functionality integrated in RawHash2) please consider citing the following work along with RawHash and RawHash2: 
 
 ```bibtex
-@article{firtina_rawsamble_2024,
-  title = {{Rawsamble: Overlapping and Assembling Raw Nanopore Signals using a Hash-based Seeding Mechanism}},
-  author = {Firtina, Can and Mordig, Maximilian and Mustafa, Harun and Goswami, Sayan and Mansouri Ghiasi, Nika and Mercogliano, Stefano and Eris, Furkan and Lindegger, Joël and Kahles, Andre and Mutlu, Onur},
-  journal = {arXiv},
-  year = {2024},
-  month = oct,
-  doi = {10.48550/arXiv.2410.17801},
-  url = {https://doi.org/10.48550/arXiv.2410.17801},
+@article{firtina2026rawsamble,
+	title = {{Rawsamble}: Overlapping Raw Nanopore Signals using a Hash-based Seeding Mechanism},
+	author = {Firtina, Can and Mordig, Maximilian and Mustafa, Harun and Goswami, Sayan and Mansouri Ghiasi, Nika and Mercogliano, Stefano and Eris, Furkan and Lindegger, Joël and Kahles, Andre and Mutlu, Onur},
+	journal = {Bioinformatics},
+	year = {2026},
+	month = feb,
+	doi = {10.1093/bioinformatics/btag087},
+	url = {https://doi.org/10.1093/bioinformatics/btag087},
 }
 ```
 

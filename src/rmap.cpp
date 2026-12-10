@@ -1,6 +1,7 @@
 #include "rmap.h"
 #include <assert.h>
 #include "kthread.h"
+#include "khash.h"
 #include "rh_kvec.h"
 #include "rutils.h"
 #include "rsketch.h"
@@ -758,7 +759,7 @@ static void *map_worker_pipeline(void *shared,
 												(ri->flag&RI_I_SIG_TARGET)?ri->sig[reg0->maps[m].ref_id].l_sig:ri->seq[reg0->maps[m].ref_id].len,
 												reg0->maps[m].fragment_start_position,
 												reg0->maps[m].fragment_start_position + reg0->maps[m].fragment_length, 
-												reg0->maps[m].read_end_position-reg0->maps[m].read_start_position-1, 
+												(reg0->maps[m].read_end_position > reg0->maps[m].read_start_position)?(reg0->maps[m].read_end_position-reg0->maps[m].read_start_position-1):0,
 												reg0->maps[m].fragment_length,
 												reg0->maps[m].mapq,
 												reg0->maps[m].tags);
@@ -829,8 +830,11 @@ int ri_map_file_frag(const ri_idx_t *idx,
 	pl.n_threads = (n_threads - pl.io_n_threads > 1)?(n_threads - pl.io_n_threads):1;
 	pl.mini_batch_size = opt->mini_batch_size;
 	pl_threads = (pl.n_threads > 1)?2:1;
-	if(!fnames.n || ((pl.fp = open_sig(pl.f[0], pl.io_n_threads)) == 0)){rh_kv_destroy(fnames); return -1;}
-	if (pl.fp == 0){rh_kv_destroy(fnames); return -1;}
+	if(!fnames.n || ((pl.fp = open_sig(pl.f[0], pl.io_n_threads)) == 0)){
+		for(size_t i = 0; i < fnames.n; ++i) free(fnames.a[i]);
+		rh_kv_destroy(fnames);
+		return -1;
+	}
 	pl.fn = fn;
 	pl.n_f = fnames.n;
 	pl.cur_fp = 1;
@@ -868,7 +872,16 @@ int ri_map_file_frag(const ri_idx_t *idx,
 	fprintf(stderr, "\n[M::%s] File read: %.6f sec; Signal-to-event: %.6f sec; Sketching: %.6f sec; Seeding: %.6f sec (of which sorting: %6f sec); Chaining: %.6f sec (of which sorting: %6f sec); Mapping: %.6f sec; Mapping (multi-threaded): %.6f sec\n", __func__, ri_filereadtime, ri_signaltime, ri_sketchtime, ri_seedtime, ri_seedsorttime, ri_chaintime, ri_chainsorttime, ri_maptime, ri_maptime_multithread);
 	#endif
 
-	rh_kv_destroy(fnames);
+	if (pl.fp) {
+		ri_sig_close(pl.fp);
+		pl.fp = NULL;
+	}
+	if (pl.f) {
+		for (int i = 0; i < pl.n_f; ++i)
+			if (pl.f[i]) free(pl.f[i]);
+		free(pl.f);
+		pl.f = NULL;
+	}
 
 	return 0;
 }

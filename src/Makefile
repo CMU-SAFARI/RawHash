@@ -1,10 +1,10 @@
 #pass DEBUG=1 to make to enable debugging
 ifdef DEBUG
-	CFLAGS=-Wall -O2 -fsanitize=address -g -Wc++-compat -march=native -pthread -DHAVE_KALLOC
-	CPPFLAGS=--std=c++11 -Wall -O2 -fsanitize=address -g -march=native -pthread -DHAVE_KALLOC
+	CFLAGS=-Wall -O2 -fsanitize=address -g -Wc++-compat -march=native -pthread -DHAVE_KALLOC -MMD -MP
+	CPPFLAGS=-std=c++11 -Wall -O2 -fsanitize=address -g -march=native -pthread -DHAVE_KALLOC -MMD -MP
 else
-	CFLAGS=-Wall -O3 -Wc++-compat -march=native -pthread -DHAVE_KALLOC
-	CPPFLAGS=-std=c++11 -Wall -O3 -march=native -pthread -DHAVE_KALLOC
+	CFLAGS=-Wall -O3 -Wc++-compat -march=native -pthread -DHAVE_KALLOC -MMD -MP
+	CPPFLAGS=-std=c++11 -Wall -O3 -march=native -pthread -DHAVE_KALLOC -MMD -MP
 endif
 
 #pass PROFILE=1 to make to enable profiling
@@ -16,6 +16,7 @@ endif
 OBJS= kthread.o kalloc.o bseq.o roptions.o sequence_until.o rutils.o rsig.o revent.o rsketch.o rindex.o lchain.o rseed.o rmap.o dtw.o hit.o main.o
 
 CXX_COMPILER_VERSION ?= $(shell $(CXX) -dumpversion)
+CXX_MAJOR_VERSION ?= $(shell $(CXX) -dumpversion | cut -d. -f1)
 SYSTEM_PROCESSOR ?= $(shell uname -m)
 SYSTEM_NAME ?= $(shell uname -s)
 
@@ -33,7 +34,7 @@ ifeq ($(SYSTEM_NAME),Linux)
     POD5_LIB ?= lib64
     ifeq ($(shell echo $(SYSTEM_PROCESSOR) | grep -E '^(aarch64|arm)'),)
         POD5_URL = $(POD5_REPO)/releases/download/$(POD5_VERSION)/lib_pod5-$(POD5_VERSION)-linux-x64.tar.gz
-    else ifeq ($(shell expr $(CXX_COMPILER_VERSION) \< 9.0),1)
+    else ifeq ($(shell [ $(CXX_MAJOR_VERSION) -lt 9 ] 2>/dev/null && echo 1),1)
         POD5_URLDIR = pod5-$(POD5_VERSION)-$(SYSTEM_NAME)
         POD5_URL = $(POD5_REPO)/releases/download/$(POD5_VERSION)/lib_pod5-$(POD5_VERSION)-linux-gcc7-arm64.tar.gz
         POD5_LIB ?= lib
@@ -74,13 +75,21 @@ endif
 SLOW5_INCLUDE_DIR ?= ${SLOW5_DIR}/include
 SLOW5_LIB_DIR ?= ${SLOW5_DIR}/lib
 
+NEED_ZSTD := 0
+ifneq ($(NOPOD5),1)
+	NEED_ZSTD := 1
+endif
+ifneq ($(NOSLOW5),1)
+	NEED_ZSTD := 1
+endif
+
 #pass NOPOD5=1 to make to disable compiling with POD5
 ifeq ($(NOPOD5),1)
 	CFLAGS+=-DNPOD5RH=1
 	CPPFLAGS+=-DNPOD5RH=1
 else
 	INCLUDES+=-I${POD5_INCLUDE_DIR}
-	LIBS+=-L${WORKDIR}/zstd/lib/ ${POD5_LIBRARIES} -lzstd
+	LIBS+=${POD5_LIBRARIES}
 endif
 
 #pass NOHDF5=1 to make to disable compiling with HDF5
@@ -99,6 +108,10 @@ ifeq ($(NOSLOW5),1)
 else
 	INCLUDES+=-I${SLOW5_INCLUDE_DIR}
 	LIBS+=${SLOW5_LIB_DIR}/libslow5.a
+endif
+
+ifeq ($(NEED_ZSTD),1)
+	LIBS+=${WORKDIR}/zstd/lib/libzstd.a
 endif
 
 LIBS+=-lm -lz -ldl 
@@ -127,10 +140,16 @@ ifneq ($(tsan),)
 	LIBS+=-fsanitize=thread
 endif
 
-.PHONY: all subset clean help
+.PHONY: all subset deps check_deps check_zstd check_hdf5 check_slow5 check_pod5 zstd hdf5 slow5 pod5 clean help
 
-all: zstd hdf5 slow5 pod5 check_hdf5 check_slow5 check_pod5 $(PROG) ## Build RawHash with HDF5, SLOW5, and POD5
-subset: check_zstd check_pod5 check_slow5 check_hdf5 $(PROG) ## Build RawHash without recompiling HDF5, SLOW5, and POD5
+all: deps ## Build RawHash with HDF5, SLOW5, and POD5
+	@$(MAKE) check_zstd check_hdf5 check_slow5 check_pod5
+	@$(MAKE) $(PROG)
+
+deps: zstd hdf5 slow5 pod5
+
+subset: check_zstd check_pod5 check_slow5 check_hdf5 ## Build RawHash without recompiling HDF5, SLOW5, and POD5
+	@$(MAKE) $(PROG)
 
 help: ##Show help
 	@echo "Set PROFILE=1 to enable profiling"
@@ -144,8 +163,8 @@ help: ##Show help
 	@echo "use \"make clean\" to remove all generated files"
 	
 check_zstd:
-	@if [ "$(NOPOD5)" != "1" ]; then \
-		[ -f "${WORKDIR}/zstd/lib/libzstd.so" ] || { echo "ZSTD library not found" >&2; exit 1; }; \
+	@if [ "$(NEED_ZSTD)" = "1" ]; then \
+		[ -f "${WORKDIR}/zstd/lib/libzstd.a" ] || { echo "ZSTD library not found" >&2; exit 1; }; \
 	fi
 
 check_hdf5:
@@ -167,27 +186,32 @@ check_pod5:
 	fi
 
 zstd:
-	@if [ "$(NOPOD5)" != "1" ]; then \
-		cd ${WORKDIR}/zstd && make -j; \
+	@if [ "$(NEED_ZSTD)" = "1" ] && [ ! -f "${WORKDIR}/zstd/lib/libzstd.a" ]; then \
+		$(MAKE) -C ${WORKDIR}/zstd/lib -j libzstd.a; \
 	fi
 
 hdf5:
-	@if [ "$(NOHDF5)" != "1" ] && [ "$(HDF5_COMPILE)" != "0" ]; then \
+	@if [ "$(NOHDF5)" != "1" ] && [ "$(HDF5_COMPILE)" != "0" ] && [ ! -f "${HDF5_LIB_DIR}/lib${HDF5_LIB}.a" ]; then \
 		cd ${HDF5_DIR}; \
 		mkdir -p build; \
 		./configure --enable-threadsafe --disable-hl --prefix="${HDF5_BUILD_DIR}"; \
-		make -j; \
-		make install; \
+		$(MAKE) -j; \
+		$(MAKE) install; \
 	fi
 
-slow5:
-	@if [ "$(NOSLOW5)" != "1" ] && [ "$(SLOW5_COMPILE)" != "0" ]; then \
-		make -C ${SLOW5_DIR} slow5_mt=1 zstd=1; \
+slow5: zstd
+	@if [ "$(NOSLOW5)" != "1" ] && [ "$(SLOW5_COMPILE)" != "0" ] && [ ! -f "${SLOW5_LIB_DIR}/libslow5.a" ]; then \
+		$(MAKE) -C ${SLOW5_DIR} slow5_mt=1 zstd_local=${WORKDIR}/zstd/lib lib/libslow5.a; \
 	fi
 
-pod5: check_zstd
-	@if [ "$(NOPOD5)" != "1" ] && [ "$(POD5_DOWNLOAD)" != "0" ]; then \
-		cd $(WORKDIR) && mkdir -p $(POD5_URLDIR); cd $(POD5_URLDIR); wget -qO- $(POD5_URL) | tar -xzv; \
+pod5: zstd
+	@if [ "$(NOPOD5)" != "1" ] && [ "$(POD5_DOWNLOAD)" != "0" ] && [ ! -f "$(POD5_LIB_DIR)/libpod5_format.a" ]; then \
+		mkdir -p "$(WORKDIR)/$(POD5_URLDIR)"; \
+		if command -v curl >/dev/null 2>&1; then \
+			curl -fsSL "$(POD5_URL)" | tar -xz -C "$(WORKDIR)/$(POD5_URLDIR)"; \
+		else \
+			wget -qO- "$(POD5_URL)" | tar -xz -C "$(WORKDIR)/$(POD5_URLDIR)"; \
+		fi; \
 	fi
 
 # ifeq ($(NOHDF5),1)
@@ -202,7 +226,7 @@ FASTDEPCOM_FLAGS=$(CPPFLAGS)
 # 	${FASTDEPCOM} $(FASTDEPCOM_FLAGS) $(OBJS) -o $(PROG) $(LIBS)
 
 $(PROG): $(OBJS)
-	${CXX} $(CPPFLAGS) $(OBJS) -o $(PROG) $(LIBS) -lstdc++
+	${CXX} $(CPPFLAGS) $(OBJS) -o $(PROG) $(LIBS)
 
 # rsig.o: rsig.c
 # 	$(FASTDEPCOM) -c $(FASTDEPCOM_FLAGS) $(INCLUDES) $< -o $@
@@ -241,15 +265,6 @@ $(PROG): $(OBJS)
 	$(FASTDEPCOM) -c $(FASTDEPCOM_FLAGS) $(INCLUDES) $< -o $@
 
 clean: ## Remove all generated files
-	rm -fr *.o $(PROG) *~
+	rm -fr *.o *.d $(PROG) *~
 
-rsketch.o: rutils.h rh_kvec.h
-lchain.o: kalloc.h rutils.h rseed.h rsketch.h chain.h krmq.h
-hit.o: chain.h kalloc.h khash.h
-rsig.o: hdf5_tools.hpp rh_kvec.h
-rseed.o: rsketch.h kalloc.h rutils.h rindex.h
-hit.o: rmap.h kalloc.h khash.h
-rmap.o: rindex.h rsig.h kthread.h rh_kvec.h rutils.h rsketch.h revent.h sequence_until.h dtw.h
-revent.o: roptions.h kalloc.h
-rindex.o: roptions.h rutils.h rsketch.h rsig.h bseq.h khash.h rh_kvec.h kthread.h
-main:o rawhash.h ketopt.h rutils.h
+-include $(OBJS:.o=.d)

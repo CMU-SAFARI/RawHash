@@ -204,9 +204,9 @@ static inline float* gen_events(void *km,
 
 	float* events = (float*)ri_kmalloc(km, n_ev*sizeof(float));
 
-	uint32_t start_idx = 0, segment_length = 0;
+	uint32_t start_idx = 0, segment_length = 0, i = 0;
 
-	for (uint32_t pi = 0, i = 0; pi < peak_size && i < n_ev; pi++){
+	for (uint32_t pi = 0; pi < peak_size && i < n_ev; pi++){
 		if (!(peaks[pi] > 0 && peaks[pi] < s_len)) continue;
 
     	segment_length = peaks[pi] - start_idx;
@@ -215,7 +215,7 @@ static inline float* gen_events(void *km,
 		start_idx = peaks[pi];
 	}
 
-	(*n_events) = n_ev;
+	(*n_events) = i;
 	return events;
 }
 
@@ -241,13 +241,16 @@ float* normalize_signal(void *km,
 	(*std_dev_sum) = sum2;
 
 	mean = sum/(*n_events_sum);
-	std_dev = sqrt(sum2/(*n_events_sum) - (mean)*(mean));
+	double var = sum2/(*n_events_sum) - (mean)*(mean);
+	std_dev = var > 0.0 ? sqrt(var) : 0.0;
 
 	float norm_val = 0;
 	int k = 0;
-	for(uint32_t i = 0; i < s_len; ++i){
-		norm_val = (sig[i]-mean)/std_dev;
-		if(norm_val < 3 && norm_val > -3) events[k++] = norm_val;
+	if (std_dev > 0.0) {
+		for(uint32_t i = 0; i < s_len; ++i){
+			norm_val = (sig[i]-mean)/std_dev;
+			if(norm_val < 3 && norm_val > -3) events[k++] = norm_val;
+		}
 	}
 
 	(*n_sig) = k;
@@ -277,7 +280,12 @@ float* detect_events(void *km,
 	float* norm_signals = normalize_signal(km, sig, s_len, mean_sum, std_dev_sum, n_events_sum, &n_signals);
 
 	//output the signal
-	if(n_signals == 0) return 0;
+	if(n_signals == 0) {
+		ri_kfree(km, prefix_sum);
+		ri_kfree(km, prefix_sum_square);
+		ri_kfree(km, norm_signals);
+		return 0;
+	}
 	comp_prefix_prefixsq(norm_signals, n_signals, prefix_sum, prefix_sum_square);
 	
 	float* tstat1 = comp_tstat(km, prefix_sum, prefix_sum_square, n_signals, window_length1);

@@ -48,7 +48,10 @@ static inline ri_sig_file_t *ri_sig_open_fast5(const char *fn)
 	fast5_file->open(std::string(fn));
 	// gzFile f;
 	// f = fn && strcmp(fn, "-")? gzopen(fn, "r") : gzdopen(0, "r");
-	if (!fast5_file->is_open()) return 0;
+	if (!fast5_file->is_open()) {
+		delete fast5_file;
+		return 0;
+	}
 
 	fp = (ri_sig_file_t*)calloc(1, sizeof(ri_sig_file_t));
 	#ifndef NPOD5RH
@@ -118,7 +121,7 @@ static inline ri_sig_file_t *ri_sig_open_pod5(const char *fn){
 		return 0;
     }
 
-	long unsigned int batch_count = 0;
+	size_t batch_count = 0;
     if (pod5_get_read_batch_count(&batch_count, pod5_file) != POD5_OK) {
         fprintf(stderr, "Failed to query batch count: %s\n", pod5_get_error_string());
 		pod5_close_and_free_reader(pod5_file);
@@ -139,6 +142,13 @@ static inline ri_sig_file_t *ri_sig_open_pod5(const char *fn){
 	fp->num_read = batch_count; //num_read is the number of batches for pod5
 	fp->cur_read = 0; //cur_read is cur_batch for pod5
 
+	if (batch_count == 0) {
+		fp->batch = NULL;
+		fp->pod5_row_count = 0;
+		fp->pod5_row = 0;
+		return fp;
+	}
+
 	Pod5ReadRecordBatch_t* batch = NULL;
 	if(pod5_get_read_batch(&batch, pod5_file, fp->cur_read) != POD5_OK){
 		fprintf(stderr, "Failed to get batch: %s\n", pod5_get_error_string());
@@ -147,11 +157,11 @@ static inline ri_sig_file_t *ri_sig_open_pod5(const char *fn){
 		return 0;
 	}
 
-	long unsigned int batch_row_count = 0;
+	size_t batch_row_count = 0;
 	if(pod5_get_read_batch_row_count(&batch_row_count, batch) != POD5_OK) {
 		fprintf(stderr, "Failed to get batch row count\n");
-		pod5_close_and_free_reader(pod5_file);
 		pod5_free_read_batch(batch);
+		pod5_close_and_free_reader(pod5_file);
 		free(fp);
 		return 0;
 	}
@@ -197,6 +207,8 @@ static inline ri_sig_file_t *ri_sig_open_slow5(const char *fn, int io_n_threads)
 	if(fp->num_read <= 0){
 		fp->num_read = 0;
 		fprintf(stderr, "ERROR: Failed to read the first batch of reads from %s\n", fn);
+		slow5_free_batch(fp->slow5_batch);
+		slow5_free_mt(fp->slow5_mt);
 		slow5_close(fp->sp);
 		free(fp);
 		return 0;
@@ -242,6 +254,10 @@ void ri_sig_close(ri_sig_file_t *fp)
 	}
 	#endif
 	#ifndef NPOD5RH
+	if(fp->batch){
+		pod5_free_read_batch(fp->batch);
+		fp->batch = NULL;
+	}
 	if(fp->pp){
 		pod5_close_and_free_reader(fp->pp);
 	}
@@ -261,10 +277,8 @@ void ri_sig_close(ri_sig_file_t *fp)
 ri_sig_file_t *open_sig(const char *fn, int io_n_threads)
 {
 	ri_sig_file_t *fp;
-	fp = (ri_sig_file_t*)calloc(1,sizeof(ri_sig_file_t));
 	if ((fp = ri_sig_open(fn, io_n_threads)) == 0) {
 		fprintf(stderr, "ERROR: failed to open file '%s': %s\n", fn, strerror(errno));
-		ri_sig_close(fp);
 		return 0;
 	}
 	return fp;
@@ -381,12 +395,47 @@ static inline void ri_read_sig_fast5(ri_sig_file_t* fp, ri_sig_t* s){
 #endif
 
 #ifndef NPOD5RH
+static inline void ri_pod5_advance(ri_sig_file_t* fp){
+	fp->pod5_row++;
+	if(fp->pod5_row >= fp->pod5_row_count){
+
+		if (pod5_free_read_batch(fp->batch) != POD5_OK) {
+            fprintf(stderr, "Failed to release batch\n");
+			fp->batch = NULL;
+			fp->cur_read = fp->num_read;
+			return;
+        }
+		fp->batch = NULL;
+
+		fp->cur_read++;
+		if(fp->cur_read < fp->num_read){
+			Pod5ReadRecordBatch_t* batch = NULL;
+			if(pod5_get_read_batch(&batch, fp->pp, fp->cur_read) != POD5_OK){
+				fprintf(stderr, "Failed to get batch: %s\n", pod5_get_error_string());
+				fp->cur_read = fp->num_read;
+				return;
+			}
+
+			size_t batch_row_count = 0;
+			if(pod5_get_read_batch_row_count(&batch_row_count, batch) != POD5_OK) {
+				fprintf(stderr, "Failed to get batch row count\n");
+				pod5_free_read_batch(batch);
+				fp->cur_read = fp->num_read;
+				return;
+			}
+
+			fp->pod5_row_count = batch_row_count;
+			fp->pod5_row = 0;
+
+			fp->batch = batch;
+		}
+	}
+}
+
 static inline void ri_read_sig_pod5(ri_sig_file_t* fp, ri_sig_t* s){
 
 	if(fp->cur_read >= fp->num_read) return;
 	if(fp->pod5_row >= fp->pod5_row_count) return;
-
-	pod5_init();
 
     // Open the file ready for walking:
     Pod5FileReader_t* pod5_file = fp->pp;
@@ -400,14 +449,15 @@ static inline void ri_read_sig_pod5(ri_sig_file_t* fp, ri_sig_t* s){
 	ReadBatchRowInfo_t read_data;
 	if (pod5_get_read_batch_row_info_data(fp->batch, fp->pod5_row, READ_BATCH_ROW_INFO_VERSION, &read_data, &read_table_version) != POD5_OK) {
 		fprintf(stderr, "Failed to get read %lu\n", fp->pod5_row);
+		ri_pod5_advance(fp);
 		return;
 	}
 
 	//Retrieve global information for the run
-	RunInfoDictData_t* run_info_data;
+	RunInfoDictData_t* run_info_data = NULL;
 	if (pod5_get_run_info(fp->batch, read_data.run_info, &run_info_data) != POD5_OK) {
 		fprintf(stderr, "Failed to get Run Info %lu %s\n", fp->pod5_row, pod5_get_error_string());
-		pod5_release_run_info(run_info_data);
+		ri_pod5_advance(fp);
 		return;
 	}
 
@@ -418,6 +468,8 @@ static inline void ri_read_sig_pod5(ri_sig_file_t* fp, ri_sig_t* s){
 		fprintf(stderr, "Failed to get read %lu signal: %s\n", fp->pod5_row, pod5_get_error_string());
 		pod5_release_run_info(run_info_data);
 		if(sig) free(sig);
+		if(sigF) free(sigF);
+		ri_pod5_advance(fp);
 		return;
 	}
 
@@ -441,36 +493,7 @@ static inline void ri_read_sig_pod5(ri_sig_file_t* fp, ri_sig_t* s){
 	free(sigF);
 
 	pod5_release_run_info(run_info_data);
-
-	fp->pod5_row++;
-	if(fp->pod5_row >= fp->pod5_row_count){
-
-		if (pod5_free_read_batch(fp->batch) != POD5_OK) {
-            fprintf(stderr, "Failed to release batch\n");
-			// pod5_close_and_free_reader(fp->pp);
-			return;
-        }
-
-		fp->cur_read++;
-		if(fp->cur_read < fp->num_read){
-			Pod5ReadRecordBatch_t* batch = NULL;
-			if(pod5_get_read_batch(&batch, fp->pp, fp->cur_read) != POD5_OK){
-				fprintf(stderr, "Failed to get batch: %s\n", pod5_get_error_string());
-				return;
-			}
-
-			long unsigned int batch_row_count = 0;
-			if(pod5_get_read_batch_row_count(&batch_row_count, batch) != POD5_OK) {
-				fprintf(stderr, "Failed to get batch row count\n");
-				return;
-			}
-
-			fp->pod5_row_count = batch_row_count;
-			fp->pod5_row = 0;
-			
-			fp->batch = batch;
-		}
-	}
+	ri_pod5_advance(fp);
 }
 #endif
 

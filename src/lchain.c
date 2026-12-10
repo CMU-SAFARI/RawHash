@@ -113,7 +113,7 @@ uint64_t *mg_chain_backtrack(void *km,
 
 	// n_z = # of anchors with acceptable scores.
 	for (i = 0, n_z = 0; i < n; ++i) // precompute n_z
-		if(f[i] >= min_sc) ++n_z;
+		if(f[i] >= min_sc && (min_cnt <= 1 || p[i] >= 0)) ++n_z;
 
 	if(n_z == 0) return 0;
 
@@ -121,7 +121,7 @@ uint64_t *mg_chain_backtrack(void *km,
 	// z[] keeps the anchors with acceptable scores.
 	// z[].x is the score, z[].y is the index of the anchor.
 	for (i = 0, k = 0; i < n; ++i) // populate z[]
-		if(f[i] >= min_sc) z[k].x = f[i], z[k++].y = i;
+		if(f[i] >= min_sc && (min_cnt <= 1 || p[i] >= 0)) z[k].x = f[i], z[k++].y = i;
 
 	// Sort z[] by score.
 	#ifdef PROFILERH

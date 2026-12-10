@@ -82,6 +82,7 @@ test/eval/*.summary
 test/*.time
 test/*.idx
 src/*.o
+src/*.d
 
 extern/pod5*
 

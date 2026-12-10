@@ -2,7 +2,10 @@
 #include <vector>
 #include <algorithm>
 #include <assert.h>
+#include <cmath>
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
 #include <immintrin.h>
+#endif
 #include <iomanip>
 #include <limits>
 #include "dtw.h"
@@ -10,7 +13,9 @@
 using namespace std;
 
 #define DISTANCE(A, B) abs((A)-(B))
+#if defined(__AVX512F__)
 #define DISTANCE16(A, B) _mm512_abs_ps(_mm512_sub_ps((A), (B)))
+#endif
 
 //check the maximum available float SIMD width
 #if defined(__AVX512F__)

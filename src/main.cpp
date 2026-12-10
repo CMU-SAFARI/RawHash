@@ -6,7 +6,7 @@
 #include "rawhash.h"
 #include "ketopt.h"
 
-#define RH_VERSION "2.1"
+#define RH_VERSION "2.1.1"
 
 static ko_longopt_t long_options[] = {
 	{ (char*)"level_column",     	ko_required_argument, 	300 },
@@ -80,7 +80,7 @@ static ko_longopt_t long_options[] = {
 	{ (char*)"no-event-detection",	ko_no_argument,  		368 },
 	{ (char*)"io-thread",			ko_required_argument, 	369 },
 	{ (char*)"min-score2",			ko_required_argument, 	370 },
-	{ (char*)"version",				ko_no_argument, 	  	370 },
+	{ (char*)"version",				ko_no_argument, 	  	371 },
 	{ 0, 0, 0 }
 };
 
@@ -233,7 +233,7 @@ int ri_mapopt_parse_dtw_fill_method(ri_mapopt_t *opt, char* arg) {
         opt->dtw_fill_method = RI_M_DTW_FILL_METHOD_FULL;
     } else if (strncmp(arg, "banded=", 7) == 0) {
         opt->dtw_fill_method = RI_M_DTW_FILL_METHOD_BANDED;
-        opt->dtw_band_radius_frac = std::atof(arg + 7);
+        opt->dtw_band_radius_frac = atof(arg + 7);
     } else {
         return -1;
     }
@@ -255,7 +255,7 @@ const char* ri_maptopt_dtw_mode_to_string(uint32_t dtw_border_constraint){
 
 int main(int argc, char *argv[])
 {
-	const char *opt_str = "k:d:p:e:q:w:n:o:t:K:x:h";
+	const char *opt_str = "k:d:p:e:q:w:n:o:t:K:x:hV";
 	ketopt_t o = KETOPT_INIT;
 	ri_mapopt_t opt;
   	ri_idxopt_t ipt;
@@ -525,7 +525,9 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "                 - ava-sensitive     	 More sensitive All-vs-all overlapping mode. Can be slightly slower than -ava but likely to generate longer unitigs in downstream asssembly.\n");
 		fprintf(fp_help, "                 - ava-viral     	 All-vs-all overlapping for very small genomes such as viral genomes.\n");
 		fprintf(fp_help, "                 - ava-large     	 All-vs-all overlapping for large genomes of size > 10Gb\n");
-		
+		fprintf(fp_help, "\nNote: RawHash2 v%s (CMU-SAFARI/RawHash) is maintained for v1.0-v2.1 reproducibility.\n", RH_VERSION);
+		fprintf(fp_help, "      Active development and newer releases (v2.2+) have moved to: https://github.com/STORMgroup/RawHash2\n");
+
 		// fprintf(fp_help, "\nSee `man ./rawhash.1' for detailed description of these and other advanced command-line options.\n");
 		return fp_help == stdout? 0 : 1;
 	}
@@ -559,8 +561,8 @@ int main(int argc, char *argv[])
 	pore.max_val = -5000.0;
 	pore.min_val = 5000.0;
 	if(!(ipt.flag&RI_I_OUT_QUANTIZE)){
-		if((!idx_rdr->is_idx && fpore == 0) && !(!(ipt.flag&RI_I_REV_QUERY) && ipt.flag&RI_I_SIG_TARGET)){
-			fprintf(stderr, "[ERROR] missing input: please specify a pore model file with -p when generating the index from a sequence file\n");
+		if(!idx_rdr->is_idx && fpore == 0){
+			fprintf(stderr, "[ERROR] missing input: please specify a pore model file with -p when generating an index\n");
 			ri_idx_reader_close(idx_rdr);
 			return 1;
 		}else if(!idx_rdr->is_idx && fpore){
@@ -584,6 +586,14 @@ int main(int argc, char *argv[])
 			fprintf(stderr, "[INFO] No files to query index on. Only the index is constructed.\n");
 			ri_idx_destroy(ri);
 			continue; // no query files, just creating the index
+		}
+		if ((opt.flag & RI_M_DTW_EVALUATE_CHAINS) && !(ri->flag & RI_I_STORE_SIG)) {
+			fprintf(stderr, "[ERROR] --dtw-evaluate-chains requires an index built with --store-sig\n");
+			ri_idx_destroy(ri);
+			ri_idx_reader_close(idx_rdr);
+			if(pore.pore_vals)free(pore.pore_vals);
+			if(pore.pore_inds)free(pore.pore_inds);
+			return 1;
 		}
 		ret = 0;
 		// if (!(opt.flag & MM_F_FRAG_MODE)) { //TODO: enable frag mode directly from options
